@@ -2,7 +2,14 @@
 
 All notable milestones for the public **Global Learning System** package are documented here.
 
-## [Unreleased — Post-v1.0.2 Hardening & Repo Hygiene] - 2026-12-13
+## [Unreleased — Post-v1.0.2 Hardening & Repo Hygiene] - 2026-12-27
+
+### Changed & Hardened (Validator Privacy Decoupling, `--strict-release`, Provenance Tagging, & `v1.1.0` Prep — 2026-12-27)
+- Removed hardcoded personal drive-path and author-name patterns from [scripts/validate_package.py](./scripts/validate_package.py), retaining generic PII/path/secret rules plus a fail-closed optional custom deny-pattern loader (`GLS_EXTRA_PII_PATTERNS` env var and untracked `.gls-pii-patterns.json` listed in [.gitignore](./.gitignore)).
+- Added `--strict-release` to [scripts/validate_package.py](./scripts/validate_package.py) (enabled across all jobs in [.github/workflows/ci.yml](./.github/workflows/ci.yml)) to isolate fixed official plugin/skill allowlists and `V-14` `README.md`/`VALIDATION_SUMMARY.md` count parity from general contributor validation, and documented both validation modes in [CONTRIBUTING.md](./CONTRIBUTING.md) and [docs/RELEASE_PROCESS.md](./docs/RELEASE_PROCESS.md).
+- Refactored [scripts/test_validate_package.py](./scripts/test_validate_package.py) to use synthetic placeholders only and added unit tests covering external pattern loading, fail-closed config/env errors, and default vs `--strict-release` modes (`45` unit tests total).
+- Implemented provenance tagging (`USER_VERIFIED` vs `EXTERNAL_UNTRUSTED` + source citation + data-only untrusted input handling) in [templates/learning_proposal.template.md](./templates/learning_proposal.template.md), [examples/sample_learning_proposal.md](./examples/sample_learning_proposal.md), and [plugins/continuous-learning/skills/continuous-learning/SKILL.md](./plugins/continuous-learning/skills/continuous-learning/SKILL.md), updating [docs/THREAT_MODEL.md](./docs/THREAT_MODEL.md) accordingly without increasing Layer 1 size (`4,334 B < 5,000 B`).
+- Fixed the repository advisory handle in [SECURITY.md](./SECURITY.md) (`7hmed-mousa/Global-Learning-System`), updated [docs/SECURITY_REVIEW.md](./docs/SECURITY_REVIEW.md) to `V-01`–`V-15`, added CI/MIT badges and a 3-layer Mermaid diagram to [README.md](./README.md), added GitHub PR/issue templates ([.github/PULL_REQUEST_TEMPLATE.md](./.github/PULL_REQUEST_TEMPLATE.md), [.github/ISSUE_TEMPLATE/bug_report.md](./.github/ISSUE_TEMPLATE/bug_report.md), [.github/ISSUE_TEMPLATE/feature_request.md](./.github/ISSUE_TEMPLATE/feature_request.md)) registered in [MANIFEST.md](./MANIFEST.md) (`98` tracked files), and reconciled stale references across [docs/VALIDATION_SUMMARY.md](./docs/VALIDATION_SUMMARY.md) and [docs/INSTALLATION.md](./docs/INSTALLATION.md).
 
 ### Added & Hardened (`GLS-EOL-HARDENING-008` — 2026-12-13)
 - Added [.gitattributes](./.gitattributes) (`*.sh text eol=lf`) to prevent Windows `core.autocrlf=true` checkout conversion or `LF will be replaced by CRLF` warnings on POSIX shell scripts while leaving all existing `i/lf`-indexed non-shell files unchanged.

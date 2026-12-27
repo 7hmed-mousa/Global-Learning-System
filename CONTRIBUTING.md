@@ -15,9 +15,26 @@ Before opening a pull request or sharing a new skill, template, or prompt:
 - **Manifest:** Register every new file in [MANIFEST.md](./MANIFEST.md).
 
 ## 3. Required Local Checks Before Submitting
-Run both commands and ensure exit code `0`:
+Run both validation modes and the unit suite, ensuring exit code `0` on every command.
 
+**General contributor validation (default mode — allows custom skills/plugins):**
 ```powershell
-python .\scripts\validate_package.py
-python .\scripts\test_validate_package.py
+# Windows (PowerShell 5.1+)
+python -B .\scripts\validate_package.py --root .
+python -B .\scripts\test_validate_package.py
+```
+```bash
+# Linux / macOS
+python3 -B ./scripts/validate_package.py --root .
+python3 -B ./scripts/test_validate_package.py
+```
+
+**Official release / CI parity validation (`--strict-release` — enforces fixed official plugin/skill sets and `V-14` doc count parity):**
+```powershell
+# Windows (PowerShell 5.1+)
+python -B .\scripts\validate_package.py --root . --strict-release
+```
+```bash
+# Linux / macOS
+python3 -B ./scripts/validate_package.py --root . --strict-release
 ```

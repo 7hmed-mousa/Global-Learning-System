@@ -1,5 +1,8 @@
 # Global Learning System
 
+[![CI](https://github.com/7hmed-mousa/Global-Learning-System/actions/workflows/ci.yml/badge.svg)](https://github.com/7hmed-mousa/Global-Learning-System/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+
 An approval-gated, context-budget-safe persistent learning and engineering guardrails framework for AI coding agents (built for **Google Antigravity** and adaptable to compatible `AGENTS.md` / `SKILL.md` environments).
 
 > **Quick Start:** Read [START_HERE.md](./START_HERE.md) or jump directly to [Installation Guide](./docs/INSTALLATION.md).
@@ -16,6 +19,17 @@ The **Global Learning System** solves this with a **3-Layer Progressive-Disclosu
 2. **Layer 2 — Selective Index + Specialized Skills:** A compact [learning_index.md](./plugins/continuous-learning/skills/continuous-learning/references/learning_index.md) maps task domains to `5` focused `SKILL.md` runbooks so agents load *only* what a task needs—even when context-budget truncation hides skill descriptions from startup metadata.
 3. **Layer 3 — Isolated Workspace Rules:** Project-specific rules live exclusively in each repository's `AGENTS.md` (and optional local `project_profiles.md`), never leaking across unrelated codebases.
 
+```mermaid
+flowchart LR
+    Task["User Task"] --> L1["Layer 1: Always-On Rules (< 5 KB) - Approval Gate & Policy D"]
+    L1 -->|"General task"| Direct["Execute Directly (0 extra skill reads)"]
+    L1 -->|"Specialized domain"| Idx["Layer 2: learning_index.md (Domain Routing Table)"]
+    Idx -->|"Load matched only"| Skills["Layer 2: Focused SKILL.md (1-2 runbooks)"]
+    Task --> L3["Layer 3: Workspace AGENTS.md (Project-isolated rules)"]
+    Skills --> Proposal["learning_proposal.md (Provenance + STOP Gate)"]
+    Proposal -->|"Explicit User Approval"| Mem["GEMINI_CONFIG Update (.bak + Disk Verification)"]
+```
+
 ---
 
 ## Core Components
@@ -25,7 +39,7 @@ The **Global Learning System** solves this with a **3-Layer Progressive-Disclosu
   - [engineering-guardrails](./plugins/engineering-guardrails/plugin.json) — Windows/PowerShell 5.1, exit-code, fail-closed security, ML/RAG evaluation honesty, repo hygiene, and Policy D retrieval gate.
 - **5 Reusable Skills:** `continuous-learning`, `windows-python-powershell-env`, `ml-nlp-eval-integrity`, `production-audit-and-security-boundaries`, and `nlp-span-coreference-qa` (see [SKILLS_CATALOG.md](./SKILLS_CATALOG.md)).
 - **Templates, Prompt Library, & Worked Examples:** [templates/](./templates/learning_proposal.template.md), [prompts/](./PROMPTS_CATALOG.md), and [examples/](./examples/README.md).
-- **Read-Only Validator & Non-Destructive Installers:** [validate_package.py](./scripts/validate_package.py) (`95` tracked files in [MANIFEST.md](./MANIFEST.md); `42` unit tests in [test_validate_package.py](./scripts/test_validate_package.py)), [install.ps1](./scripts/install.ps1) (`39` isolated tests in [test_installer.ps1](./scripts/test_installer.ps1), `RUNTIME-TESTED` on Windows `11 Pro` `PS 5.1` at `3b12dc5` + closure & EOL hardening diff), and [install.sh](./scripts/install.sh) (`43` isolated POSIX tests in [test_installer.sh](./scripts/test_installer.sh), `RUNTIME-TESTED` on WSL2 `Ubuntu 26.04.1 LTS` `Bash 5.3.9` at `3b12dc5` + closure & EOL hardening diff; **macOS Apple `/bin/bash 3.2` & BSD `mktemp`: `NOT-TESTED`**; GitHub Actions `linux-verify`/`windows-verify` **`CI-VERIFIED` at `8078a5c`, `NOT-TESTED` at `HEAD`**). See [VALIDATION_SUMMARY.md](./docs/VALIDATION_SUMMARY.md).
+- **Read-Only Validator & Non-Destructive Installers:** [validate_package.py](./scripts/validate_package.py) (`98` tracked files in [MANIFEST.md](./MANIFEST.md); `45` unit tests in [test_validate_package.py](./scripts/test_validate_package.py)), [install.ps1](./scripts/install.ps1) (`39` isolated tests in [test_installer.ps1](./scripts/test_installer.ps1), `RUNTIME-TESTED` on Windows `11 Pro` `PS 5.1` on `main`), and [install.sh](./scripts/install.sh) (`43` isolated POSIX tests in [test_installer.sh](./scripts/test_installer.sh), `RUNTIME-TESTED` on WSL2 `Ubuntu 26.04.1 LTS` `Bash 5.3.9` on `main`; **macOS Apple `/bin/bash 3.2` & BSD `mktemp`: `NOT-TESTED` locally**; GitHub Actions CI **`CI-VERIFIED` historically at `8078a5c`, `NOT-TESTED` at current `HEAD`**). See [VALIDATION_SUMMARY.md](./docs/VALIDATION_SUMMARY.md).
 
 ---
 
@@ -33,7 +47,7 @@ The **Global Learning System** solves this with a **3-Layer Progressive-Disclosu
 
 - **Root-to-Target Path Safety:** `install.ps1` inspects every existing component from the filesystem root down to the destination and rechecks parents before every write (rejecting symlinks, NTFS junctions, Windows reparse points, UNC paths, traversal `..`, and root drives). `install.sh` implements equivalent pure-POSIX component inspection without GNU-only `realpath` (**Linux WSL2 Ubuntu runtime verified**; **macOS runtime `UNTESTED`**).
 - **Transaction-Safe Rollback:** Installers log every created/replaced file immediately and emit exact single-file recovery commands in a centralized `finally` block / `trap` handler—never deleting pre-existing, unknown, or protected personal files (`learning_index.md`, `learning_history.md`, `project_profiles.md`).
-- **Read-Only Validator:** `validate_package.py` verifies manifest completeness, `plugin.json`, `5` `SKILL.md` frontmatter blocks, `< 24 KB` `AGENTS.md` limits, Markdown links/anchors (inline, images, reference links, URL-encoded/spaced paths, nested parentheses, tilde fences, `file://` and root-escape rejection, warnings on HTML links), 8-column history tables, and privacy/secret rules.
+- **Read-Only Validator:** `validate_package.py` verifies manifest completeness, `plugin.json`, `SKILL.md` frontmatter blocks, `< 24 KB` `AGENTS.md` limits, Markdown links/anchors (inline, images, reference links, URL-encoded/spaced paths, nested parentheses, tilde fences, `file://` and root-escape rejection, warnings on HTML links), 8-column history tables, `V-12` installer contracts, `V-15` LF-only `.sh` line endings, and generic privacy/secret rules (plus optional local deny-patterns via `GLS_EXTRA_PII_PATTERNS` or untracked `.gls-pii-patterns.json`). Pass `--strict-release` (enabled in CI) to enforce the fixed official plugin/skill sets and `V-14` `README.md`/`VALIDATION_SUMMARY.md` count parity.
 
 ---
 

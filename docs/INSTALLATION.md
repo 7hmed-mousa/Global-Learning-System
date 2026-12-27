@@ -7,7 +7,7 @@ Before installing, verify your target customization directory (`<GEMINI_CONFIG>`
 - **Windows:** `%USERPROFILE%\.gemini\config`
 - **macOS / Linux:** `$HOME/.gemini/config`
 
-Always run the read-only package validator from the repository root first:
+Always run the read-only package validator from the repository root first (pass `--strict-release` for official release parity checks):
 
 ```powershell
 python .\scripts\validate_package.py
@@ -46,10 +46,10 @@ python .\scripts\validate_package.py
 
 ## 4. Linux / macOS Installation (`scripts/install.sh`)
 
-> **Platform Status (2026-11-27):**
+> **Platform Status (2026-12-27):**
 >
-> - **Linux (WSL2 Ubuntu `26.04.1 LTS` & GitHub Actions `ubuntu-latest` at `8078a5c`):** Runtime verified (`43 / 43` isolated local tests in `scripts/test_installer.sh`; `41 / 41` CI-verified on `8078a5c`).
-> - **macOS:** Runtime **`UNTESTED`** (`macos-verify` added to `.github/workflows/ci.yml` awaiting push); **macOS Bash `3.2` compatibility rests on static review only** until the runner completes. Inspect and test with `--dry-run` against an isolated directory first.
+> - **Linux (WSL2 Ubuntu `26.04.1 LTS`):** Runtime verified on `main` (`43 / 43` isolated local tests in `scripts/test_installer.sh`; historical `ubuntu-latest` CI verified at `8078a5c` with `41 / 41`).
+> - **macOS:** Runtime **`NOT-TESTED` locally** (`macos-verify` is configured in `.github/workflows/ci.yml` for GitHub-hosted macOS runners under Apple `/bin/bash 3.2`; GitHub Actions CI at current `HEAD` remains **`NOT-TESTED`** until the workflow runs and passes on GitHub). Inspect and test with `--dry-run` against an isolated directory first.
 
 - **Pure-POSIX Component Inspection:** Avoids GNU-only `realpath` / `readlink -f` flags; walks every component from `/` down to the destination rejecting symlinks and comparing physical `pwd -P` resolution.
 - **macOS `/tmp` Symlink Note:** On macOS, `/tmp` is a symlink to `/private/tmp`; `install.sh` fails closed on symlinked path components, so macOS temporary-directory tests should target `/private/tmp/...` or `$HOME/...`.

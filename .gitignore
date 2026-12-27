@@ -10,6 +10,7 @@
 !.env.example
 oauth_creds.json
 google_accounts.json
+.gls-pii-patterns.json
 
 # Databases, dumps, & logs
 *.db

@@ -39,16 +39,16 @@ EXPECTED_SKILL_NAMES = (
 AGENTS_MAX_BYTES = 24_000
 AGENTS_COMBINED_WARN_BYTES = 12_000
 HISTORY_EXPECTED_COLS = 8
+LOCAL_PII_CONFIG_NAME = ".gls-pii-patterns.json"
+EXTRA_PII_ENV_VAR = "GLS_EXTRA_PII_PATTERNS"
 
 BANNED_PATH_OR_PII_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
     ("Windows user profile path", re.compile(r"[A-Za-z]:[/\\]Users[/\\]", re.IGNORECASE)),
     ("macOS user home path", re.compile(r"/Users/[A-Za-z0-9._-]+/")),
     ("Linux user home path", re.compile(r"/home/[A-Za-z0-9._-]+/")),
-    ("Local workspace drive path", re.compile(r"E" + r":[/\\]AOU(?:[/\\]|$)", re.IGNORECASE)),
     ("Localhost DB/service port", re.compile(r"\blocalhost:\d{4,5}\b", re.IGNORECASE)),
 )
 
-AUTHOR_NAME_RE = re.compile(r"Ahmed\s+Abdelghani", re.IGNORECASE)
 SECRET_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
     ("OpenAI-style key", re.compile(r"\bsk-[A-Za-z0-9]{20,}\b")),
     ("GitHub PAT", re.compile(r"\bghp_[A-Za-z0-9]{20,}\b")),
@@ -145,6 +145,8 @@ def safe_walk_repo(root: Path, report: ValidationReport) -> List[Path]:
             if entry.is_dir():
                 stack.append(entry)
             elif entry.is_file():
+                if current == root and entry.name == LOCAL_PII_CONFIG_NAME:
+                    continue
                 collected.append(entry)
             else:
                 report.add("ERROR", "V-11", rel, "Unsupported filesystem object type")
@@ -605,7 +607,112 @@ def validate_markdown_links(
                 report.add("WARNING", "V-06", f"{rel}:{line_no}", warn_msg)
 
 
-def validate_package(root: Path) -> ValidationReport:
+def _parse_extra_pii_entries(
+    raw_items: object, source_label: str, report: ValidationReport
+) -> List[Tuple[str, re.Pattern[str], Set[str]]]:
+    """Parse and compile custom PII deny-pattern entries fail-closed."""
+    if isinstance(raw_items, dict):
+        if "patterns" not in raw_items or not isinstance(raw_items["patterns"], list):
+            report.add("ERROR", "V-09", source_label, "Custom PII config object must contain a 'patterns' list")
+            return []
+        entries = raw_items["patterns"]
+    elif isinstance(raw_items, list):
+        entries = raw_items
+    else:
+        report.add("ERROR", "V-09", source_label, "Custom PII config must be a JSON list or {'patterns': [...]}")
+        return []
+
+    compiled: List[Tuple[str, re.Pattern[str], Set[str]]] = []
+    for idx, item in enumerate(entries):
+        if isinstance(item, str):
+            pattern_str = item
+            label = f"Custom PII pattern #{idx + 1}"
+            ignore_case = True
+            exempt: Set[str] = set()
+        elif isinstance(item, dict):
+            pat_val = item.get("pattern")
+            lbl_val = item.get("label", f"Custom PII pattern #{idx + 1}")
+            ic_val = item.get("ignore_case", True)
+            ex_val = item.get("exempt_paths", [])
+            if not isinstance(pat_val, str) or not pat_val:
+                report.add("ERROR", "V-09", source_label, f"Entry #{idx + 1} requires a non-empty string 'pattern'")
+                continue
+            if not isinstance(lbl_val, str) or not lbl_val.strip():
+                report.add("ERROR", "V-09", source_label, f"Entry #{idx + 1} requires a non-empty string 'label'")
+                continue
+            if not isinstance(ic_val, bool):
+                report.add("ERROR", "V-09", source_label, f"Entry #{idx + 1} 'ignore_case' must be a boolean")
+                continue
+            if not isinstance(ex_val, list) or not all(isinstance(p, str) and p for p in ex_val):
+                report.add("ERROR", "V-09", source_label, f"Entry #{idx + 1} 'exempt_paths' must be a list of strings")
+                continue
+            pattern_str = pat_val
+            label = lbl_val.strip()
+            ignore_case = ic_val
+            exempt = set(ex_val)
+        else:
+            report.add("ERROR", "V-09", source_label, f"Entry #{idx + 1} must be a regex string or pattern object")
+            continue
+
+        if not pattern_str:
+            report.add("ERROR", "V-09", source_label, f"Entry #{idx + 1} has an empty regex pattern")
+            continue
+        flags = re.IGNORECASE if ignore_case else 0
+        try:
+            compiled.append((label, re.compile(pattern_str, flags), exempt))
+        except re.error as exc:
+            report.add("ERROR", "V-09", source_label, f"Invalid regex in entry #{idx + 1} ({label}): {exc}")
+    return compiled
+
+
+def load_extra_pii_patterns(
+    root: Path, report: ValidationReport
+) -> List[Tuple[str, re.Pattern[str], Set[str]]]:
+    """Load optional local custom PII patterns from config file and/or env var fail-closed."""
+    compiled: List[Tuple[str, re.Pattern[str], Set[str]]] = []
+
+    cfg_path = root / LOCAL_PII_CONFIG_NAME
+    cfg_present = False
+    try:
+        os.lstat(str(cfg_path))
+        cfg_present = True
+    except FileNotFoundError:
+        cfg_present = False
+    except OSError as exc:
+        report.add("ERROR", "V-09", LOCAL_PII_CONFIG_NAME, f"Cannot inspect local PII config safely: {exc}")
+
+    if cfg_present:
+        bad, reason = is_reparse_or_symlink(cfg_path)
+        if bad:
+            report.add("ERROR", "V-09", LOCAL_PII_CONFIG_NAME, f"Rejected unsafe local PII config ({reason})")
+        elif not cfg_path.is_file():
+            report.add("ERROR", "V-09", LOCAL_PII_CONFIG_NAME, "Local PII config path must be a regular file")
+        else:
+            try:
+                parsed = json.loads(cfg_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                report.add("ERROR", "V-09", LOCAL_PII_CONFIG_NAME, f"Failed to load local PII config: {exc}")
+            else:
+                compiled.extend(_parse_extra_pii_entries(parsed, LOCAL_PII_CONFIG_NAME, report))
+
+    raw_env = os.environ.get(EXTRA_PII_ENV_VAR)
+    if raw_env is not None and raw_env.strip():
+        stripped = raw_env.strip()
+        if stripped[0] in "[{":
+            try:
+                parsed_env = json.loads(stripped)
+            except json.JSONDecodeError as exc:
+                report.add("ERROR", "V-09", EXTRA_PII_ENV_VAR, f"Invalid JSON in {EXTRA_PII_ENV_VAR}: {exc}")
+            else:
+                compiled.extend(_parse_extra_pii_entries(parsed_env, EXTRA_PII_ENV_VAR, report))
+        else:
+            lines = [ln.strip() for ln in raw_env.splitlines() if ln.strip()]
+            compiled.extend(_parse_extra_pii_entries(lines, EXTRA_PII_ENV_VAR, report))
+
+    return compiled
+
+
+def validate_package(root: Path, *, strict_release: bool = False) -> ValidationReport:
     report = ValidationReport()
     files = safe_walk_repo(root, report)
     file_rels = {f.relative_to(root).as_posix(): f for f in files}
@@ -652,13 +759,22 @@ def validate_package(root: Path) -> ValidationReport:
                     report.add("ERROR", "V-03", rel_pjson, "plugin.json must be a JSON object with string 'name'")
                 elif parsed["name"] != pdir.name or not re.match(r"^[a-z0-9][a-z0-9-]*$", parsed["name"]):
                     report.add("ERROR", "V-03", rel_pjson, f"plugin.json name '{parsed['name']}' does not match dir '{pdir.name}'")
-    if sorted(found_plugins) != sorted(ALLOWED_PLUGIN_NAMES):
+    if not found_plugins:
+        report.add("ERROR", "V-03", "plugins/", "No plugins found under plugins/")
+    if strict_release and sorted(found_plugins) != sorted(ALLOWED_PLUGIN_NAMES):
         report.add("ERROR", "V-03", "plugins/", f"Expected plugins {list(ALLOWED_PLUGIN_NAMES)}, found {found_plugins}")
 
-    # V-04: Exactly 5 SKILL.md files + frontmatter
+    # V-04: SKILL.md frontmatter validation (+ exact official skill set in --strict-release)
     skill_files = [p for rel, p in file_rels.items() if Path(rel).name == "SKILL.md"]
-    if len(skill_files) != 5:
-        report.add("ERROR", "V-04", ".", f"Expected exactly 5 SKILL.md files, found {len(skill_files)}")
+    if not skill_files:
+        report.add("ERROR", "V-04", ".", "No SKILL.md files found")
+    if strict_release and len(skill_files) != len(EXPECTED_SKILL_NAMES):
+        report.add(
+            "ERROR",
+            "V-04",
+            ".",
+            f"Expected exactly {len(EXPECTED_SKILL_NAMES)} SKILL.md files, found {len(skill_files)}",
+        )
     found_skill_names: Set[str] = set()
     for sf in skill_files:
         rel = sf.relative_to(root).as_posix()
@@ -672,8 +788,10 @@ def validate_package(root: Path) -> ValidationReport:
             report.add("ERROR", "V-04", rel, f"Frontmatter name '{sname}' invalid or != folder '{sf.parent.name}'")
         if not sdesc:
             report.add("ERROR", "V-04", rel, "Frontmatter description is missing or empty")
+        if sname in found_skill_names:
+            report.add("ERROR", "V-04", rel, f"Duplicate skill name '{sname}'")
         found_skill_names.add(sname)
-    if len(skill_files) == 5 and found_skill_names != set(EXPECTED_SKILL_NAMES):
+    if strict_release and len(skill_files) == len(EXPECTED_SKILL_NAMES) and found_skill_names != set(EXPECTED_SKILL_NAMES):
         report.add("ERROR", "V-04", ".", f"Skill set mismatch: found {sorted(found_skill_names)}")
 
     # V-05: AGENTS.md byte limits
@@ -753,7 +871,8 @@ def validate_package(root: Path) -> ValidationReport:
         if hrel.endswith("learning_history.md") and "[SYNTHETIC EXAMPLE]" not in htext:
             report.add("ERROR", "V-08", hrel, "Packaged learning_history.md must clearly mark [SYNTHETIC EXAMPLE]")
 
-    # V-09 & V-10: Privacy, personal path, and secret scan
+    # V-09 & V-10: Privacy, personal path, optional custom deny-patterns, and secret scan
+    extra_pii_patterns = load_extra_pii_patterns(root, report)
     for rel, path in file_rels.items():
         if path.suffix.lower() not in TEXT_EXTENSIONS:
             continue
@@ -765,8 +884,11 @@ def validate_package(root: Path) -> ValidationReport:
         for label, pat in BANNED_PATH_OR_PII_PATTERNS:
             if pat.search(txt):
                 report.add("ERROR", "V-09", rel, f"Disallowed personal/private pattern detected ({label})")
-        if AUTHOR_NAME_RE.search(txt) and rel != "LICENSE":
-            report.add("ERROR", "V-09", rel, "Author full name found outside LICENSE")
+        for label, pat, exempt_paths in extra_pii_patterns:
+            if rel in exempt_paths:
+                continue
+            if pat.search(txt):
+                report.add("ERROR", "V-09", rel, f"Disallowed custom PII pattern detected ({label})")
         for label, pat in SECRET_PATTERNS:
             if pat.search(txt):
                 report.add("ERROR", "V-10", rel, f"Potential secret pattern detected ({label})")
@@ -933,10 +1055,10 @@ def validate_package(root: Path) -> ValidationReport:
                 "POSIX shell script contains CR (0x0D) byte(s); LF-only line endings are required",
             )
 
-    # V-14: Enforce parity between README.md and docs/VALIDATION_SUMMARY.md test/manifest counts
+    # V-14: Enforce parity between README.md and docs/VALIDATION_SUMMARY.md test/manifest counts (--strict-release)
     val_summary_rel = "docs/VALIDATION_SUMMARY.md"
     readme_rel = "README.md"
-    if val_summary_rel in file_rels and readme_rel in file_rels:
+    if strict_release and val_summary_rel in file_rels and readme_rel in file_rels:
         vs_txt = file_rels[val_summary_rel].read_text(encoding="utf-8")
         rm_txt = file_rels[readme_rel].read_text(encoding="utf-8")
         drift_specs = (
@@ -989,6 +1111,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Read-only validator for Global Learning System package.")
     parser.add_argument("--root", default=str(Path(__file__).resolve().parent.parent), help="Repository root to validate.")
     parser.add_argument("--json", action="store_true", help="Emit JSON output.")
+    parser.add_argument(
+        "--strict-release",
+        action="store_true",
+        help="Enable strict official-package release checks (fixed plugin/skill sets and README/VALIDATION_SUMMARY parity).",
+    )
     args = parser.parse_args(argv)
 
     root = Path(args.root)
@@ -996,7 +1123,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"[ERROR] Unreadable repository root: {root}", file=sys.stderr)
         return 2
 
-    report = validate_package(root)
+    report = validate_package(root, strict_release=args.strict_release)
     if args.json:
         payload = {
             "root": str(root),

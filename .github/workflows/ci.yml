@@ -19,7 +19,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Package & manifest validation
-        run: python -B scripts/validate_package.py --root .
+        run: python -B scripts/validate_package.py --root . --strict-release
       - name: Python validator unit tests
         run: python -B scripts/test_validate_package.py
       - name: Bash syntax check
@@ -47,7 +47,7 @@ jobs:
             if ($e1.Count -ne 0 -or $e2.Count -ne 0) { exit 1 }
           '
       - name: Package & manifest validation
-        run: python -B scripts\validate_package.py --root .
+        run: python -B scripts\validate_package.py --root . --strict-release
       - name: Python validator unit tests
         run: python -B scripts\test_validate_package.py
       - name: PowerShell installer security & rollback tests (Windows)
@@ -74,7 +74,7 @@ jobs:
             exit 1
           fi
       - name: Package & manifest validation
-        run: python -B scripts/validate_package.py --root .
+        run: python -B scripts/validate_package.py --root . --strict-release
       - name: Python validator unit tests
         run: python -B scripts/test_validate_package.py
       - name: Apple default /bin/bash syntax check

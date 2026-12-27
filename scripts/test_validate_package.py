@@ -8,12 +8,14 @@ import sys
 sys.dont_write_bytecode = True
 
 import hashlib
+import json
 import os
 import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import validate_package as vp  # noqa: E402
@@ -36,10 +38,21 @@ def snapshot_tree(root: Path) -> dict[str, str]:
 
 
 class ValidatorTestSuite(unittest.TestCase):
+    def setUp(self) -> None:
+        env_patch = mock.patch.dict(os.environ, {}, clear=False)
+        env_patch.start()
+        os.environ.pop(vp.EXTRA_PII_ENV_VAR, None)
+        self.addCleanup(env_patch.stop)
+
     def make_fixture(self) -> tuple[tempfile.TemporaryDirectory[str], Path]:
         tmp = tempfile.TemporaryDirectory()
         dest = Path(tmp.name) / "pkg"
-        shutil.copytree(REPO_ROOT, dest, symlinks=False, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+        shutil.copytree(
+            REPO_ROOT,
+            dest,
+            symlinks=False,
+            ignore=shutil.ignore_patterns(".git", "__pycache__", vp.LOCAL_PII_CONFIG_NAME),
+        )
         return tmp, dest
 
     def append_doc(self, pkg: Path, rel_path: str, extra: str) -> None:
@@ -50,9 +63,11 @@ class ValidatorTestSuite(unittest.TestCase):
         tmp, pkg = self.make_fixture()
         try:
             before = snapshot_tree(pkg)
-            code = vp.main(["--root", str(pkg)])
+            code_default = vp.main(["--root", str(pkg)])
+            code_strict = vp.main(["--root", str(pkg), "--strict-release"])
             after = snapshot_tree(pkg)
-            self.assertEqual(code, 0)
+            self.assertEqual(code_default, 0)
+            self.assertEqual(code_strict, 0)
             self.assertEqual(before, after, "Validator must not modify fixture files")
         finally:
             tmp.cleanup()
@@ -109,8 +124,10 @@ class ValidatorTestSuite(unittest.TestCase):
             extra_dir = pkg / "skills" / "extra-skill"
             extra_dir.mkdir()
             (extra_dir / "SKILL.md").write_text("---\nname: extra-skill\ndescription: x\n---\n", encoding="utf-8")
-            rep = vp.validate_package(pkg)
-            self.assertTrue(any(f.check == "V-04" and "Expected exactly 5" in f.message for f in rep.findings))
+            rep_default = vp.validate_package(pkg)
+            self.assertFalse(any(f.check == "V-04" and f.level == "ERROR" for f in rep_default.findings))
+            rep_strict = vp.validate_package(pkg, strict_release=True)
+            self.assertTrue(any(f.check == "V-04" and "Expected exactly 5" in f.message for f in rep_strict.findings))
         finally:
             tmp.cleanup()
 
@@ -303,14 +320,21 @@ class ValidatorTestSuite(unittest.TestCase):
             tmp.cleanup()
 
     def test_25_personal_path_leak_fails(self) -> None:
-        tmp, pkg = self.make_fixture()
-        try:
-            leaked_path = "C:" + "\\Users\\ExampleUser\\file"
-            (pkg / "README.md").write_text(f"Leaked path {leaked_path}\n", encoding="utf-8")
-            rep = vp.validate_package(pkg)
-            self.assertTrue(any(f.check == "V-09" and f.level == "ERROR" for f in rep.findings))
-        finally:
-            tmp.cleanup()
+        for leaked_sample in (
+            "C:" + "\\Users\\ExampleUser\\file",
+            "/" + "Users/exampleuser/private.txt",
+            "/" + "home/exampleuser/workspace",
+        ):
+            tmp, pkg = self.make_fixture()
+            try:
+                (pkg / "README.md").write_text(f"Leaked path {leaked_sample}\n", encoding="utf-8")
+                rep = vp.validate_package(pkg)
+                self.assertTrue(
+                    any(f.check == "V-09" and f.level == "ERROR" for f in rep.findings),
+                    f"Expected V-09 ERROR for generic home path leak: {leaked_sample}",
+                )
+            finally:
+                tmp.cleanup()
 
     def test_26_backup_artifact_fails(self) -> None:
         tmp, pkg = self.make_fixture()
@@ -372,13 +396,15 @@ class ValidatorTestSuite(unittest.TestCase):
         code = vp.main(["--root", missing_dir])
         self.assertEqual(code, 2)
 
-    def test_31_local_drive_path_leak_fails(self) -> None:
+    def test_31_localhost_service_port_leak_fails(self) -> None:
         tmp, pkg = self.make_fixture()
         try:
-            leaked_local = "E:" + "\\AOU\\PrivateFolder"
-            (pkg / "README.md").write_text(f"Local path {leaked_local}\n", encoding="utf-8")
+            leaked_url = "http://local" + "host:5432/dev"
+            (pkg / "README.md").write_text(f"Internal DB endpoint {leaked_url}\n", encoding="utf-8")
             rep = vp.validate_package(pkg)
-            self.assertTrue(any(f.check == "V-09" and f.level == "ERROR" for f in rep.findings))
+            self.assertTrue(
+                any(f.check == "V-09" and f.level == "ERROR" and "Localhost" in f.message for f in rep.findings)
+            )
         finally:
             tmp.cleanup()
 
@@ -516,9 +542,11 @@ class ValidatorTestSuite(unittest.TestCase):
             )
             self.assertEqual(n, 1, "README.md must contain canonical validator unit test count")
             readme.write_text(drifted, encoding="utf-8")
-            rep = vp.validate_package(pkg)
+            rep_default = vp.validate_package(pkg)
+            self.assertFalse(any(f.check == "V-14" and f.level == "ERROR" for f in rep_default.findings))
+            rep_strict = vp.validate_package(pkg, strict_release=True)
             self.assertTrue(
-                any(f.check == "V-14" and f.level == "ERROR" and "drift" in f.message for f in rep.findings)
+                any(f.check == "V-14" and f.level == "ERROR" and "drift" in f.message for f in rep_strict.findings)
             )
         finally:
             tmp.cleanup()
@@ -566,6 +594,144 @@ class ValidatorTestSuite(unittest.TestCase):
                 ),
                 "Expected V-15 ERROR when scripts/test_installer.sh contains CR byte(s)",
             )
+        finally:
+            tmp.cleanup()
+
+    def test_43_external_pii_patterns_env_and_local_config(self) -> None:
+        tmp, pkg = self.make_fixture()
+        try:
+            # 1) Local config file (.gls-pii-patterns.json): no self-match and no V-02 warning when repo is clean
+            cfg = pkg / vp.LOCAL_PII_CONFIG_NAME
+            cfg.write_text(
+                json.dumps(
+                    {
+                        "patterns": [
+                            {"label": "Synthetic corp token", "pattern": r"SYNTH_CORP_INTERNAL_\d+"},
+                            {
+                                "label": "Synthetic maintainer alias",
+                                "pattern": r"Placeholder\s+Maintainer",
+                                "exempt_paths": ["LICENSE"],
+                            },
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            rep_clean = vp.validate_package(pkg)
+            self.assertEqual(rep_clean.error_count, 0)
+            self.assertFalse(any(f.path == vp.LOCAL_PII_CONFIG_NAME for f in rep_clean.findings))
+
+            # Exempt path (LICENSE) does not trigger custom pattern; non-exempt path (README.md) does
+            maint_alias = "Placeholder " + "Maintainer"
+            corp_tok = "SYNTH_CORP_" + "INTERNAL_404"
+            env_tok = "SYNTH_ENV_" + "SECRET_ALPHA"
+            (pkg / "LICENSE").write_text(f"Copyright {maint_alias}\n", encoding="utf-8")
+            self.assertEqual(vp.validate_package(pkg).error_count, 0)
+            self.append_doc(pkg, "README.md", f"Leaked token {corp_tok}")
+            rep_cfg_hit = vp.validate_package(pkg)
+            self.assertTrue(
+                any(
+                    f.check == "V-09" and f.level == "ERROR" and "Synthetic corp token" in f.message
+                    for f in rep_cfg_hit.findings
+                )
+            )
+            cfg.unlink()
+
+            # 2) Environment variable GLS_EXTRA_PII_PATTERNS (plain regex & JSON list)
+            with mock.patch.dict(os.environ, {vp.EXTRA_PII_ENV_VAR: r"SYNTH_ENV_SECRET_[A-Z]+"}):
+                self.append_doc(pkg, "START_HERE.md", f"Leak {env_tok}")
+                rep_env_hit = vp.validate_package(pkg)
+                self.assertTrue(
+                    any(
+                        f.check == "V-09" and f.level == "ERROR" and f.path == "START_HERE.md"
+                        for f in rep_env_hit.findings
+                    )
+                )
+        finally:
+            tmp.cleanup()
+
+    def test_44_external_pii_patterns_fail_closed(self) -> None:
+        # Malformed JSON in local config must fail closed with V-09 ERROR
+        tmp, pkg = self.make_fixture()
+        try:
+            (pkg / vp.LOCAL_PII_CONFIG_NAME).write_text("{not valid json", encoding="utf-8")
+            rep_bad_json = vp.validate_package(pkg)
+            self.assertTrue(
+                any(
+                    f.check == "V-09" and f.level == "ERROR" and f.path == vp.LOCAL_PII_CONFIG_NAME
+                    for f in rep_bad_json.findings
+                )
+            )
+            # Invalid schema in local config must fail closed
+            (pkg / vp.LOCAL_PII_CONFIG_NAME).write_text(json.dumps({"wrong_key": []}), encoding="utf-8")
+            rep_bad_schema = vp.validate_package(pkg)
+            self.assertTrue(
+                any(
+                    f.check == "V-09" and f.level == "ERROR" and f.path == vp.LOCAL_PII_CONFIG_NAME
+                    for f in rep_bad_schema.findings
+                )
+            )
+            (pkg / vp.LOCAL_PII_CONFIG_NAME).unlink()
+
+            # Invalid regex in GLS_EXTRA_PII_PATTERNS must fail closed
+            with mock.patch.dict(os.environ, {vp.EXTRA_PII_ENV_VAR: "[unclosed_group("}):
+                rep_bad_env = vp.validate_package(pkg)
+                self.assertTrue(
+                    any(
+                        f.check == "V-09" and f.level == "ERROR" and f.path == vp.EXTRA_PII_ENV_VAR
+                        for f in rep_bad_env.findings
+                    )
+                )
+        finally:
+            tmp.cleanup()
+
+    def test_45_default_vs_strict_release_mode(self) -> None:
+        tmp, pkg = self.make_fixture()
+        try:
+            # Add a valid custom plugin, a valid custom skill, register them in MANIFEST.md,
+            # and adjust docs/VALIDATION_SUMMARY.md counts.
+            custom_plugin = pkg / "plugins" / "custom-org-plugin"
+            custom_plugin.mkdir()
+            (custom_plugin / "plugin.json").write_text('{"name": "custom-org-plugin"}\n', encoding="utf-8")
+
+            custom_skill = pkg / "skills" / "custom-org-skill"
+            custom_skill.mkdir()
+            (custom_skill / "SKILL.md").write_text(
+                "---\nname: custom-org-skill\ndescription: Custom contributor skill\n---\n# Custom\n",
+                encoding="utf-8",
+            )
+
+            manifest = pkg / "MANIFEST.md"
+            manifest.write_text(
+                manifest.read_text(encoding="utf-8")
+                + "\n- `plugins/custom-org-plugin/plugin.json`\n- `skills/custom-org-skill/SKILL.md`\n",
+                encoding="utf-8",
+            )
+
+            import re
+
+            val_summary = pkg / "docs" / "VALIDATION_SUMMARY.md"
+            vs_drifted, n_sub = re.subn(
+                r"(\|\s*\*\*Manifest Tracked Files\*\*[^|]*\|\s*)\*\*`\d+`\*\*",
+                r"\1**`999`**",
+                val_summary.read_text(encoding="utf-8"),
+                count=1,
+            )
+            self.assertEqual(n_sub, 1, "VALIDATION_SUMMARY.md must contain canonical Manifest Tracked Files count")
+            val_summary.write_text(vs_drifted, encoding="utf-8")
+
+            # Default mode succeeds for general contributors
+            rep_default = vp.validate_package(pkg)
+            self.assertEqual(rep_default.error_count, 0, f"Unexpected default errors: {rep_default.findings}")
+            self.assertEqual(vp.main(["--root", str(pkg)]), 0)
+
+            # --strict-release mode enforces official plugin/skill sets and V-14 parity
+            rep_strict = vp.validate_package(pkg, strict_release=True)
+            strict_checks = {f.check for f in rep_strict.findings if f.level == "ERROR"}
+            self.assertIn("V-03", strict_checks)
+            self.assertIn("V-04", strict_checks)
+            self.assertIn("V-14", strict_checks)
+            self.assertEqual(vp.main(["--root", str(pkg), "--strict-release"]), 1)
         finally:
             tmp.cleanup()
 

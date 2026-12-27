@@ -16,6 +16,9 @@ Authoritative file inventory for **Global Learning System**. `scripts/validate_p
 - `PROMPTS_CATALOG.md`
 - `.gitignore`
 - `.gitattributes`
+- `.github/PULL_REQUEST_TEMPLATE.md`
+- `.github/ISSUE_TEMPLATE/bug_report.md`
+- `.github/ISSUE_TEMPLATE/feature_request.md`
 - `.github/workflows/ci.yml`
 
 ## Plugins (`2`)

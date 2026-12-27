@@ -13,7 +13,7 @@ Security fixes apply only to the current release line on `main` and the latest t
 
 Please report security issues privately using **GitHub Private Vulnerability Reporting only** (do **not** open public issues or send reports to personal email addresses):
 
-- Open the repository **Security** tab -> **Advisories** -> **Report a vulnerability** (`https://github.com/abg11hani235-commits/Global-Learning-System/security/advisories/new`).
+- Open the repository **Security** tab -> **Advisories** -> **Report a vulnerability** (`https://github.com/7hmed-mousa/Global-Learning-System/security/advisories/new`).
 - *(Maintainer note: Private Vulnerability Reporting requires manual activation in GitHub repository settings; do not assume it is enabled unless verified in repository settings.)*
 
 When submitting a report, please include:

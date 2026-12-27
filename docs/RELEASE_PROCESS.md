@@ -5,7 +5,19 @@ This document defines how Global Learning System releases are prepared, packaged
 ## 1. Pre-Release Gates
 
 Before creating any Git release tag or draft:
-1. Ensure working tree is clean (`git status`) and run [scripts/validate_package.py](../scripts/validate_package.py) (`errors=0, warnings=0`) plus [scripts/test_validate_package.py](../scripts/test_validate_package.py).
+1. Ensure working tree is clean (`git status`) and run both default and `--strict-release` validation (`errors=0, warnings=0`) plus [scripts/test_validate_package.py](../scripts/test_validate_package.py):
+   ```powershell
+   # Windows (PowerShell 5.1+)
+   python -B .\scripts\validate_package.py --root .
+   python -B .\scripts\validate_package.py --root . --strict-release
+   python -B .\scripts\test_validate_package.py
+   ```
+   ```bash
+   # Linux / macOS
+   python3 -B ./scripts/validate_package.py --root .
+   python3 -B ./scripts/validate_package.py --root . --strict-release
+   python3 -B ./scripts/test_validate_package.py
+   ```
 2. Run [scripts/test_installer.ps1](../scripts/test_installer.ps1) (Windows) and [scripts/test_installer.sh](../scripts/test_installer.sh) (POSIX) on the exact target commit, and verify GitHub Actions CI is green on the PR/branch before merging (see [VALIDATION_SUMMARY.md](./VALIDATION_SUMMARY.md)).
 3. Confirm Layer 1 always-on size (`plugins/*/rules/AGENTS.md`) remains well under budget (`< 5,000 B`).
 
